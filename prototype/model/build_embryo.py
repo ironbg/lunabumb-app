@@ -54,10 +54,23 @@ back views. The trunk is one body of smooth sections (Loft), narrower than the w
 where the arms and thighs lie beside it, so the limbs read as limbs. Its rig carries its own look
 for the page (rig.look).
 
+Week 11 (Week11) is about 9 weeks after conception, the first week of the fetal period, crown-rump
+length about 40-45 mm. It was measured on its own clip the same way (the turn there is made by hand,
+unevenly, so its camera has an angle per frame): a big, long head whose long axis leans forwards, so
+the high, round forehead is its most forward point and the small face sits under it, turned down
+towards the chest and a little to the right (-x), with full cheeks, shut lids and the ears high on
+the side of the head; broad, round shoulders and a deep body that curves out between the shoulder
+blades and tucks in again at a low, full bottom; the left arm (+x) raised, the hand curled in front
+of the eye; the right arm (-x) across the chest, the hand flat under the chin; the legs drawn up,
+the thighs on the belly, the knees high in front of it, the shins crossed, one foot low with the
+toes down and the other higher, pointing across. The hands rest on the face and the chest: each is
+moved out just as far as its fingers need to clear the skin (clearance).
+
 Run (needs Blender's `bpy` module, numpy, scipy and scikit-image):
   python build_embryo.py --week 8 --out ../models/embryo-w08.glb --rig ../models/embryo-w08.json
   python build_embryo.py --week 9 --out ../models/embryo-w09.glb --rig ../models/embryo-w09.json
   python build_embryo.py --week 10 --out ../models/embryo-w10.glb --rig ../models/embryo-w10.json
+  python build_embryo.py --week 11 --out ../models/embryo-w11.glb --rig ../models/embryo-w11.json
 """
 
 import argparse
@@ -89,8 +102,12 @@ class Loft:
     has no bumps where separate shapes would meet."""
     kind = "loft"
 
-    def __init__(self, rows, cap_bottom=0.15, cap_top=0.2, n=4000):
+    def __init__(self, rows, cap_bottom=0.15, cap_top=0.2, n=4000, x0=None, ends=False):
         from scipy.interpolate import CubicSpline
+        # (x0: where the middle of the sections is across, when the body is not centred on x = 0;
+        # ends: nothing beyond the first and the last row. Without it the distance there is only
+        # right along the middle line, and off it the body can seem to carry on close by)
+        self.x0, self.ends = x0, ends
         rows = sorted(rows)   # (y, back z, front z, half width)
         y = np.array([r[0] for r in rows], float)
         self.y0, self.y1 = float(y[0]), float(y[-1])
@@ -114,8 +131,12 @@ class Loft:
         A[0], A[-1], B[0], B[-1] = 2 * A[1] - A[2], 2 * A[-2] - A[-3], 2 * B[1] - B[2], 2 * B[-2] - B[-3]
         self.ys, self.h = ys, float(ys[1] - ys[0])
         self.tab = [(v, np.gradient(v, self.h)) for v in (A, B, cz)]
+        self.tips = ((rows[0][1] + rows[0][2]) / 2, (rows[-1][1] + rows[-1][2]) / 2)
         self.lo = np.array([-hw.max(), self.y0, min(r[1] for r in rows)]) - 0.02
         self.hi = np.array([hw.max(), self.y1, max(r[2] for r in rows)]) + 0.02
+        if x0 is not None:
+            self.lo[0] += x0
+            self.hi[0] += x0
         self.r_min = float(min(hw[1:-1].min(), hd[1:-1].min()))
 
     def _at(self, y):
@@ -135,6 +156,8 @@ class Loft:
         """As for an ellipsoid (the implicit value over the length of its gradient), with the
         sections' own change along y in the gradient; each end closes like half an ellipsoid."""
         x, y, z = p[:, 0], p[:, 1], p[:, 2]
+        if self.x0 is not None:
+            x = x - self.x0
         (a, da), (b, db), (c, dc) = self._at(y)
         a, b = np.maximum(a, 1e-3), np.maximum(b, 1e-3)
         hb, ht = self.caps
@@ -144,7 +167,14 @@ class Loft:
         k0 = np.sqrt(qx * qx + qz * qz + ub * ub + ut * ut)
         gy = qx * (-x * da / (a * a)) + qz * (-dc / b - (z - c) * db / (b * b)) - ub / hb + ut / ht
         k1 = np.sqrt((qx / a) ** 2 + (qz / b) ** 2 + gy * gy)
-        return k0 * (k0 - 1.0) / np.maximum(k1, 1e-9)
+        d = k0 * (k0 - 1.0) / np.maximum(k1, 1e-9)
+        if self.ends:
+            # (beyond an end the nearest skin is about the tip itself)
+            for ye, ze in ((self.y1, self.tips[1]), (self.y0, self.tips[0])):
+                past = (y - ye) * (1 if ye == self.y1 else -1) > 0
+                tip = np.sqrt((p[:, 0] - (self.x0 or 0.0)) ** 2 + (y - ye) ** 2 + (z - ze) ** 2)
+                d = np.where(past, np.maximum(d, tip), d)
+        return d
 
     def aabb(self):
         return self.lo, self.hi
@@ -890,17 +920,18 @@ class Week10(Week9):
         a = math.radians(out)
         return sh + ax * along + (down * math.cos(a) + side * math.sin(a)) * r
 
-    def arm(self, add, side, sh, el, wr):
+    def arm(self, add, side, sh, el, wr, thick=1.0):
         """An arm from the shoulder to the wrist: a round shoulder, an upper arm that slims to the
-        elbow, and a forearm fullest just below the elbow that tapers to the wrist."""
+        elbow, and a forearm fullest just below the elbow that tapers to the wrist (thick: how much
+        fuller than week 10's)."""
         arm = f"arm{side}"
         u, f = el - sh, wr - el
-        add(f"shoulder{side}", Ellipsoid(sh + u * 0.06, vec(0.04, 0.043, 0.043)), 0.02, arm)
+        add(f"shoulder{side}", Ellipsoid(sh + u * 0.06, vec(0.04, 0.043, 0.043) * thick), 0.02, arm)
         pts = [sh, sh + u * 0.4, sh + u * 0.8, el, el + f * 0.22, el + f * 0.6, wr]
-        radii = [0.036, 0.0335, 0.029, 0.0275, 0.0285, 0.0235, 0.0185]
+        radii = [r * thick for r in (0.036, 0.0335, 0.029, 0.0275, 0.0285, 0.0235, 0.0185)]
         add(f"armBud{side}", Chain([RoundCone(a, b, ra, rb) for a, b, ra, rb in zip(pts[:-1], pts[1:], radii[:-1], radii[1:])]), 0.012, arm)
 
-    def hand(self, add, name, group, wrist, axis, back, first, curl=1.0, spread=1.0, size=1.0):
+    def hand(self, add, name, group, wrist, axis, back, first, curl=1.0, spread=1.0, size=1.0, thick=1.0):
         """A hand: a broad palm with the pads of the thumb and the little finger, four fingers of
         three joints each, a little curled and fanned, and a short thumb set off from the side of
         the palm. back points out of the back of the hand, first towards the thumb's side. Returns
@@ -917,7 +948,7 @@ class Week10(Week9):
             return wrist + (u * su + a * sa + n * sn) * size
 
         def E(c, r):
-            return Ellipsoid(c, vec(*r) * size, R)
+            return Ellipsoid(c, vec(r[0], r[1], r[2] * thick) * size, R)
         add(f"{name}Wrist", E(P(0, 0.012, 0), (0.021, 0.022, 0.0135)), 0.01, group)
         add(f"{name}Palm", E(P(-0.001, 0.036, 0.0005), (0.0305, 0.027, 0.0118)), 0.012, group)
         add(f"{name}Thenar", E(P(0.019, 0.022, -0.005), (0.013, 0.018, 0.0095)), 0.008, group)
@@ -936,7 +967,7 @@ class Week10(Week9):
                 d, m = bend(d, m, math.radians(ang * curl * (1.0 + 0.12 * i)))
                 q = p + d * (L * part + (0.006 if k == 0 else 0.0)) * size
                 r0 = r * (1.0 if k == 0 else (0.95, 0.88)[k - 1])
-                cones.append(RoundCone(p, q, r0 * size, r * taper * size))
+                cones.append(RoundCone(p, q, r0 * size * thick, r * taper * size * thick))
                 p = q
             add(f"{name}Digit{i}", Chain(cones), 0.0045, group)
             tips.append(p)
@@ -947,19 +978,20 @@ class Week10(Week9):
         for part, ang, r0, r1 in ((0.02, 6.0, 0.0092, 0.0085), (0.016, 18.0, 0.0085, 0.0074)):
             d, m = bend(d, m, math.radians(ang * curl))
             q = p + d * part * size
-            cones.append(RoundCone(p, q, r0 * size, r1 * size))
+            cones.append(RoundCone(p, q, r0 * size * thick, r1 * size * thick))
             p = q
         add(f"{name}Thumb", Chain(cones), 0.006, group)
         return tips[1]
 
-    def leg(self, add, side, hip, kn, an):
+    def leg(self, add, side, hip, kn, an, thick=1.0):
         """A leg from the hip to the ankle: a full thigh that slims to the knee, a calf fullest
-        below the knee on the back of the shin, and a slim ankle."""
+        below the knee on the back of the shin, and a slim ankle (thick: how much fuller than
+        week 10's)."""
         leg = f"leg{side}"
         t, sh = kn - hip, an - kn
         calf = unit(np.cross(np.cross(sh, t), sh))
         pts = [hip, hip + t * 0.35, hip + t * 0.75, kn, kn + sh * 0.3 + calf * 0.004, kn + sh * 0.7 + calf * 0.002, an]
-        radii = [0.055, 0.053, 0.0445, 0.038, 0.0355, 0.0275, 0.0225]
+        radii = [r * thick for r in (0.055, 0.053, 0.0445, 0.038, 0.0355, 0.0275, 0.0225)]
         add(f"legBud{side}", Chain([RoundCone(a, b, ra, rb) for a, b, ra, rb in zip(pts[:-1], pts[1:], radii[:-1], radii[1:])]), 0.012, leg)
 
     def foot(self, add, name, group, ankle, axis, dorsum, first, size=0.86):
@@ -1225,6 +1257,295 @@ class Week10(Week9):
         return hi_z
 
 
+class Week11(Week10):
+    """About 9 weeks after conception, the first week of the fetal period: crown-rump length about
+    40-45 mm."""
+
+    # as the clip lights it (its colours measured all round, front, sides and back): the key light
+    # from the front and the embryo's right (-x), a little above (keyDir), very little light from all
+    # round or behind, so the lit side is a pale peach and the side away from it and the back a deep,
+    # dark red through the body; a slightly redder skin than week 10's
+    LOOK = {"key": 2.4, "hemi": 0.18, "indirect": 0.22, "rim": 0.15, "through": [5.2, 15.0, 21.0], "tint": [1.1, 0.8, 0.66],
+            "roughness": 0.78, "side": -1, "keyDir": [-0.6, 0.45, 0.65]}
+    # the trunk row by row: height, back (z), front (z), half width; its middle is a little to the
+    # embryo's right (-x) of the head's
+    TRUNK = ((0.09, -0.19, -0.05, 0.0), (0.03, -0.245, 0.03, 0.105), (-0.02, -0.29, 0.06, 0.15), (-0.08, -0.33, 0.08, 0.168),
+             (-0.14, -0.325, 0.1, 0.175), (-0.2, -0.27, 0.125, 0.178), (-0.26, -0.212, 0.15, 0.178), (-0.32, -0.185, 0.172, 0.17),
+             (-0.38, -0.15, 0.186, 0.16), (-0.44, -0.1, 0.188, 0.15), (-0.5, -0.052, 0.17, 0.135), (-0.555, -0.002, 0.14, 0.108),
+             (-0.6, 0.07, 0.11, 0.0))
+    TRUNK_X = -0.028
+    HEAD_OPS = ("cranium", "crown", "forehead", "occiput")
+    # how much fuller than week 10's the arms, the fingers and the legs are: chubby limbs now
+    LIMB_THICK = (1.35, 1.3, 1.25)
+    # (the fine vessels show on the forehead and the temples, above the brow)
+    VESSEL_Y = (0.16, 0.24)
+    # the face is week 10's, put where it is on this head: turned a little towards the embryo's
+    # right (-x), down towards the chest and tilted, that side up (degrees), and a little wider
+    FACE_O = (-0.026, 0.012, 0.18)
+    FACE_TURN = (-10.0, 8.0, -9.0)
+    FACE_SCALE = (1.05, 1.0, 1.0)
+
+    def face_frame(self):
+        yaw, nod, roll = (math.radians(a) for a in self.FACE_TURN)
+        Ry = np.array([[math.cos(yaw), 0, math.sin(yaw)], [0, 1, 0], [-math.sin(yaw), 0, math.cos(yaw)]])
+        Rx = np.array([[1, 0, 0], [0, math.cos(nod), -math.sin(nod)], [0, math.sin(nod), math.cos(nod)]])
+        Rz = np.array([[math.cos(roll), -math.sin(roll), 0], [math.sin(roll), math.cos(roll), 0], [0, 0, 1]])
+        return Ry @ Rx @ Rz
+
+    def F(self, x, y, z):
+        """A point given as on week 10's face, where it is on this one."""
+        return vec(*self.FACE_O) + self.FR @ (vec(x, y, z) * vec(*self.FACE_SCALE))
+
+    def clearance(self, make, groups, gap=0.002, hi=0.08):
+        """How far a part has to be moved (make(w, add) builds it moved by w) for its hand shapes to
+        stay outside the given groups of the sculpt so far, gap off their skin."""
+        def sinks(w):
+            made = []
+            make(w, lambda name, shape, k, group: made.append(shape) if name.startswith("hand") else None)
+            others = [op for op in self.ops if op.group in groups]
+            pts, radii = [], []
+            for shape in made:
+                cones = shape.cones if shape.kind == "chain" else [shape]
+                for c in cones:
+                    if c.kind == "cone":
+                        for t in (0.0, 0.5, 1.0):
+                            pts.append(c.a + (c.b - c.a) * t)
+                            radii.append(c.ra + (c.rb - c.ra) * t)
+                    elif c.kind == "ell":
+                        pts.append(c.c)
+                        radii.append(float(c.r.min()))
+            d = np.min([eval_group([op for op in others if op.group == g], np.array(pts)) for g in groups], axis=0)
+            return np.any(d - np.array(radii) < gap)
+        if not sinks(0.0):
+            return 0.0
+        lo = 0.0
+        for _ in range(20):
+            mid = 0.5 * (lo + hi)
+            if sinks(mid):
+                lo = mid
+            else:
+                hi = mid
+        return hi
+
+    def face_skin(self, x, y):
+        """Where the skin of the face is at (x, y) of week 10's face, looking straight at it."""
+        out = self.FR[:, 2]
+        c = self.F(x, y, -0.06)
+        return c + out * self.skin_along(c, out, hi=0.2)
+
+    def build(self):
+        add, sub = self.add, self.sub
+        ops = self.ops
+        x0 = self.TRUNK_X
+        self.FR = self.face_frame()
+        FR, F = self.FR, self.F
+        ops.junctions = {
+            # (lower and tighter than week 10's: the body's top end must not pull on the back of
+            # the head, where its shape stops being evaluated)
+            "head": (vec(x0, -0.05, -0.27), 0.15, 0.085),
+            "armL": (vec(-0.2, -0.02, -0.11), 0.07, 0.035),
+            "armR": (vec(0.15, -0.04, -0.11), 0.07, 0.035),
+            "legL": (vec(-0.1, -0.46, 0.1), 0.075, 0.04),
+            "legR": (vec(0.08, -0.46, 0.1), 0.075, 0.04),
+        }
+        self.dots = []
+        self.bones = []
+
+        # ---- head: a big, long dome, its long axis leaning forwards, so the forehead is the most
+        # forward point and the small face sits under it, turned down towards the chest
+        c_head = vec(-0.005, 0.24, 0.035)
+        t = math.radians(53.7)
+        R_head = np.stack([vec(1, 0, 0), vec(0, math.cos(t), -math.sin(t)), vec(0, math.sin(t), math.cos(t))], axis=1)
+        add("cranium", Ellipsoid(c_head, vec(0.185, 0.21, 0.265), R_head), 0.08, "head")
+        # (a broad, fairly flat crown, the high, round forehead that bulges out over the face, and
+        # the full back of the head)
+        add("crown", Ellipsoid(vec(0.01, 0.39, 0.05), vec(0.16, 0.1, 0.2)), 0.05, "head")
+        add("forehead", Ellipsoid(vec(-0.005, 0.27, 0.18), vec(0.14, 0.12, 0.14)), 0.06, "head")
+        add("occiput", Ellipsoid(vec(-0.005, 0.25, -0.065), vec(0.17, 0.18, 0.16)), 0.06, "head")
+
+        # ---- the face (week 10's, see FACE_*)
+        add("midface", Ellipsoid(F(0, 0.05, -0.06), vec(0.075, 0.065, 0.08) * vec(*self.FACE_SCALE), FR), 0.055, "head")
+        add("lowerFace", Ellipsoid(F(0, 0.002, -0.065), vec(0.06, 0.035, 0.07) * vec(*self.FACE_SCALE), FR), 0.05, "head")
+        for s, side in ((1, "R"), (-1, "L")):
+            add(f"cheek{side}", Ellipsoid(F(0.068 * s, 0.038, -0.038), vec(0.05, 0.045, 0.045), FR), 0.05, "head")
+        add("noseBridge", Ellipsoid(F(0, 0.066, 0.006), vec(0.018, 0.026, 0.02), FR), 0.022, "head")
+        add("nose", Ellipsoid(F(0, 0.037, 0.014), vec(0.026, 0.016, 0.019), FR), 0.012, "head")
+        for s, side in ((1, "R"), (-1, "L")):
+            add(f"noseWing{side}", Ellipsoid(F(0.02 * s, 0.029, 0.004), vec(0.013, 0.01, 0.012), FR), 0.01, "head")
+        add("lip", Ellipsoid(F(0, 0.011, -0.008), vec(0.028, 0.009, 0.015), FR), 0.008, "head")
+        add("lipLower", Ellipsoid(F(0, -0.007, -0.012), vec(0.023, 0.009, 0.014), FR), 0.007, "head")
+        add("chin", Ellipsoid(F(0, -0.02, -0.045), vec(0.03, 0.016, 0.025), FR), 0.022, "head")
+        out = FR[:, 2]
+        sub("mouth", Ellipsoid(self.face_skin(0.0, 0.002) - out * 0.003, vec(0.024, 0.0018, 0.006), FR), 0.004, "head")
+        for s, side in ((1, "R"), (-1, "L")):
+            sub(f"nostril{side}", Ellipsoid(self.face_skin(0.011 * s, 0.026) - out * 0.0004, vec(0.003, 0.0018, 0.002), FR), 0.003, "head")
+
+        # ---- the shut eyes: large, smooth lids under the brow, and the line where they have closed
+        for s, side in ((1, "R"), (-1, "L")):
+            ex, ey = 0.065 * s, 0.1
+            o = FR @ unit(vec(0.38 * s, -0.08, 1.0))
+            c = self.face_skin(ex, ey) - o * 0.02
+            R = frame(o, FR[:, 1])
+            add(f"eyeLid{side}", Ellipsoid(c, vec(0.05, 0.032, 0.026), R), 0.022, "head")
+            u, v = R[:, 0] * (1 if (FR.T @ R[:, 0])[0] * s > 0 else -1), R[:, 1]
+            pts = []
+            for k in np.linspace(-1, 1, 9):
+                d = unit(o + u * (1.05 * k) + v * (-0.22 - 0.1 * (1 - k * k)))
+                p = c + d * self.skin_along(c, d)
+                pts.append((p - d * (0.001 + 0.0005 * k * k), 0.0016))
+            sub(f"lidLine{side}", Chain([RoundCone(a[0], b[0], a[1], b[1]) for a, b in zip(pts[:-1], pts[1:])]), 0.003, "head")
+
+        # ---- the outer ears: high on the side of the head now that it is bent forwards, about
+        # level with the brow, a third of the way back from the face; the C-shaped rim leans with the
+        # head
+        from scipy.interpolate import CubicSpline
+        rim = [(0.029, 0.01, 0.0065), (0.032, -0.003, 0.0082), (0.024, -0.015, 0.0096), (0.007, -0.02, 0.0102),
+               (-0.012, -0.0185, 0.0102), (-0.026, -0.011, 0.0098), (-0.034, 0.0, 0.009)]
+        tt = np.linspace(0, 1, len(rim))
+        fine = CubicSpline(tt, np.array(rim))(np.linspace(0, 1, 25))
+        a = math.radians(20.0)
+        ears = {1: vec(0.0, 0.185, 0.12), -1: vec(0.0, 0.185, 0.11)}
+        for s, side in ((1, "R"), (-1, "L")):
+            e = ears[s]
+            c_in = vec(c_head[0], e[1], e[2])
+            c = c_in + vec(s, 0, 0) * (self.skin_along(c_in, vec(s, 0, 0)) - 0.002)
+            add(f"earBase{side}", Ellipsoid(c + vec(-0.004 * s, -0.002, -0.002), vec(0.012, 0.04, 0.028)), 0.012, "head")
+            pts = []
+            for dy, dz, r in fine:
+                dy, dz = dy * 1.1, dz * 1.1
+                pts.append((c + vec(0.005 * s, dy * math.cos(a) - dz * math.sin(a), dy * math.sin(a) + dz * math.cos(a)), r))
+            add(f"ear{side}", Chain([RoundCone(p[0], q[0], p[1], q[1]) for p, q in zip(pts[:-1], pts[1:])]), 0.007, "head")
+            sub(f"earBowl{side}", Ellipsoid(c + vec(0.008 * s, 0.0, 0.002), vec(0.008, 0.024, 0.012)), 0.004, "head")
+            add(f"earTragus{side}", Ellipsoid(c + vec(0.002 * s, -0.014, 0.018), vec(0.007, 0.009, 0.006)), 0.004, "head")
+            if s < 0:
+                self.anchors["ear"] = c + vec(-0.02, 0, 0)
+        vy, vz = 0.27, 0.12
+        self.anchors["vessels"] = vec(self.surface_x(vy, vz), vy, vz)
+        self.anchors["skull"] = c_head
+
+        # ---- trunk: a deep, curved body under the head, the back rounded out between the shoulders
+        # and tucked in again at the low, full bottom
+        add("trunk", Loft(self.TRUNK, x0=x0, ends=True), 0.05, "torso")
+        # (broad, round shoulders; the right one (-x), with its arm across the chest, a little raised.
+        # The nape is filled out, so the back of the head runs on smoothly into the upper back)
+        add("nape", Ellipsoid(vec(x0, 0.06, -0.19), vec(0.12, 0.11, 0.08)), 0.07, "head")
+        for s, side, sy in ((1, "R", -0.04), (-1, "L", -0.015)):
+            add(f"shoulderSlope{side}", Ellipsoid(vec(x0 + 0.12 * s, sy, -0.16), vec(0.075, 0.06, 0.075)), 0.05, "torso")
+            add(f"buttock{side}", Ellipsoid(vec(x0 + 0.05 * s, -0.53, 0.02), vec(0.07, 0.06, 0.075)), 0.05, "torso")
+        sub("cleft", Ellipsoid(vec(x0, -0.575, 0.0), vec(0.006, 0.045, 0.06)), 0.012, "torso")
+        cord_a, cord_b = vec(x0, -0.3, 0.09), vec(x0 + 0.02, -0.315, 0.18)
+        add("cordRoot", RoundCone(cord_a, cord_b, 0.048, 0.038), 0.04, "torso")
+        self.cord_r = 0.038
+        self.cord_tube = 0.035
+
+        back = [(float(y), self.back_z(x0, y)) for y in np.arange(0.0, -0.52, -0.05)]
+
+        # ---- limbs, where the clip has them. The left arm (+x) is raised: the elbow low in front of
+        # the side of the belly, the forearm up to the face, the hand curled in front of the eye, its
+        # palm to the face. The right arm (-x) lies across the chest: the elbow out at the side, the
+        # hand flat on the chest under the chin, its fingers straight out towards the other side.
+        # The legs are drawn up, the knees high in front of the belly, the shins crossed, the feet
+        # low in front of the bottom
+        self.joints = {}
+        up = vec(0, 1, 0)
+        # (shoulder, elbow, wrist, the way the hand points, the back of the hand, the thumb's side,
+        # how far the fingers curl and fan, how big the hand is, the way the hand moves when touched)
+        arms = {1: (vec(0.15, -0.04, -0.11), vec(0.137, -0.188, 0.064), vec(0.105, 0.01, 0.17),
+                    unit(vec(-0.2, 0.9, 0.35)), vec(0.3, -0.2, 1.0), vec(1, 0, 0), 1.1, 0.7, 1.25, vec(0.4, -0.4, 1.0)),
+                -1: (vec(-0.2, -0.02, -0.11), vec(-0.235, -0.165, 0.085), vec(-0.06, -0.075, 0.14),
+                     unit(vec(0.95, 0.21, -0.26)), vec(0, 0.15, 1.0), vec(0, 1, 0), 0.25, 0.8, 1.35, vec(-0.2, -0.5, 1.0))}
+        # (hip, knee, ankle, the way the foot points, the top of the foot, how big the foot is)
+        legs = {1: (vec(0.08, -0.46, 0.1), vec(0.093, -0.21, 0.27), vec(-0.03, -0.43, 0.31),
+                    unit(vec(-0.1, -0.65, 0.75)), vec(0.0, 0.75, 0.65), 1.15),
+                -1: (vec(-0.1, -0.46, 0.1), vec(-0.11, -0.23, 0.32), vec(0.06, -0.38, 0.33),
+                     unit(vec(-0.8, -0.28, 0.56)), vec(0.3, 0.8, 0.5), 1.15)}
+        for s, side in ((1, "R"), (-1, "L")):
+            arm = f"arm{side}"
+            sh, el, wr, axis, back_of_hand, first, curl, spread, size, away = arms[s]
+            # (each hand rests on the face or the chest, never in it: the wrist is moved out, away
+            # from them, just as far as the fingers need to clear the skin)
+            def build_arm(wr, add):
+                self.arm(add, side, sh, el, wr, thick=self.LIMB_THICK[0])
+                return self.hand(add, f"hand{side}", arm, wr, axis, back_of_hand, first, curl=curl, spread=spread, size=size,
+                                 thick=self.LIMB_THICK[1])
+            away_from = unit(vec(0.15, -0.1, 1.0) if s > 0 else vec(0.0, -1.0, 0.35))
+            wr = wr + away_from * self.clearance(lambda w, a: build_arm(wr + away_from * w, a), ("head", "torso"))
+            tips = build_arm(wr, add)
+            self.bones += [(RoundCone(sh + (el - sh) * 0.15, el - (el - sh) * 0.1, 0.0075, 0.007), 40.0)]
+            fa = unit(np.cross(wr - el, up)) * 0.006
+            self.bones += [(RoundCone(el + (wr - el) * 0.1 + d, wr - (wr - el) * 0.08 + d, 0.005, 0.0045), 40.0) for d in (fa, -fa)]
+            leg = f"leg{side}"
+            hip, kn, an, faxis, dorsum, fsize = legs[s]
+            self.leg(add, side, hip, kn, an, thick=self.LIMB_THICK[2])
+            ftips = self.foot(add, f"foot{side}", leg, an, faxis, dorsum, first=vec(-s, 0, 0), size=fsize)
+            self.bones += [(RoundCone(hip + (kn - hip) * 0.2, kn - (kn - hip) * 0.08, 0.009, 0.008), 40.0)]
+            fl = unit(np.cross(an - kn, up)) * 0.006
+            self.bones += [(RoundCone(kn + (an - kn) * 0.12 + d, an - (an - kn) * 0.08 + d, 0.0055, 0.005), 40.0) for d in (fl, -fl * 0.6)]
+            self.anchors[f"hand{side}"] = wr + axis * 0.06
+            self.anchors[f"foot{side}"] = an + faxis * 0.04
+            self.anchors[f"knee{side}"] = kn + vec(0.0, 0.01, 0.03)
+            # (a touch moves each hand away from the face and the chest, never into them, and kicks
+            # each foot forwards)
+            d = tips - sh
+            self.joints[arm] = {"pivot": sh, "axis": unit(np.cross(d, unit(away))), "dir": unit(d), "plate": wr}
+            d = ftips - hip
+            self.joints[leg] = {"pivot": hip, "axis": unit(np.cross(d, vec(0, 0.3, 1.0))), "dir": unit(d), "plate": an}
+
+        # ---- inside, for the light through the body: the brain fills most of the head; the brain
+        # stem and the spinal cord run down the curved back, the shoulder blades and the ribs
+        # harden, the heart and the liver in front, faint
+        self.organs = [
+            (Ellipsoid(vec(x0, -0.15, -0.05), vec(0.065, 0.055, 0.06)), 1.5),     # heart
+            (Ellipsoid(vec(x0, -0.27, -0.02), vec(0.12, 0.08, 0.09)), 1.5),       # liver
+            (RoundCone(c_head + vec(0, -0.12, -0.17), vec(x0, -0.02, -0.22), 0.04, 0.028), 8.0),   # brain stem
+        ]
+        for s in (1, -1):
+            c = c_head + vec(0.07 * s, 0.02, 0.0)
+            for k, absorb in ((1.0, 1.6), (0.75, 2.0), (0.5, 2.4)):
+                self.organs.append((Ellipsoid(c, vec(0.1, 0.15, 0.17) * k, R_head), absorb))
+        self.organs.append((Ellipsoid(c_head + vec(0, -0.1, -0.16), vec(0.085, 0.08, 0.07)), 3.0))
+        for s in (1, -1):
+            self.organs.append((Ellipsoid(vec(x0 + 0.085 * s, -0.12, back[2][1] + 0.035), vec(0.04, 0.038, 0.024)), 9.0))
+        cord_pts = [vec(x0, -0.02, -0.22)] + [vec(x0, y, z + 0.06) for y, z in back[1:]]
+        for a_, b_ in zip(cord_pts[:-1], cord_pts[1:]):
+            self.organs.append((RoundCone(a_, b_, 0.022, 0.022), 6.0))
+        for (ya, za), (yb, zb) in zip(back[1:-1], back[2:]):
+            for f_ in (0.0, 0.5):
+                y_, z_ = ya + (yb - ya) * f_, za + (zb - za) * f_
+                for s in (1, -1):
+                    self.organs.append((Ellipsoid(vec(x0 + 0.022 * s, y_, z_ + 0.05), vec(0.008, 0.008, 0.008)), 5.0))
+        for y in np.linspace(-0.08, -0.3, 6):
+            c = vec(x0, y, -0.11)
+            for s_ in (1, -1):
+                for th in np.linspace(0.35, 1.75, 9):
+                    d = vec(s_ * math.sin(th), 0, -math.cos(th))
+                    # (fainter than week 10's: in the clip the back is smooth, the ribs hardly show)
+                    self.organs.append((Ellipsoid(c + d * (self.skin_along(c, d) - 0.04), vec(0.015, 0.008, 0.015)), 6.0))
+
+        # (the nod lifts the head a little, away from the hand under the chin)
+        self.joints["head"] = {"pivot": vec(x0, -0.02, -0.2), "axis": vec(-1, 0, 0), "dir": unit(vec(0, 0.7, 0.3))}
+        self.heart = (vec(x0, -0.15, 0.0), vec(0.07, 0.035, 0.03), 0.3)
+        self.dots = []
+
+        face = self.face_skin(0, 0.05)
+        self.anchors.update({
+            "head": vec(0.1, 0.43, 0.1),
+            "face": face - out * 0.04,
+            "faceFront": face - out * 0.04 + unit(out + vec(0, -0.2, 0)) * 0.32,
+            "heart": vec(x0 + 0.05, -0.15, 0.08),
+            "navel": cord_b + vec(0, 0, 0.03),
+            "cordBase": cord_a,
+            # (between the crossed shins, so the feet view sees the feet from the side)
+            "groin": vec(0.0, -0.45, 0.3),
+            "core": vec(x0, -0.15, -0.08),
+        })
+        self.anchors["hand"] = self.anchors["handL"]
+        self.anchors["knee"] = self.anchors["kneeL"]
+        self.anchors["footL"] = self.anchors.pop("footL")
+        self.anchors["footR"] = self.anchors.pop("footR")
+        return self
+
+
 def organ_volume(organs, h=0.012, blur=1.0, second=None):
     """The organs' light absorbance as a small 3D texture: soft-edged and blurred a little more, so
     they read as shapes inside the body. Returns the texture's lower corner and size (covering whole
@@ -1358,7 +1679,7 @@ def main():
     ap.add_argument("--tris", type=int, default=30000, help="triangle budget outside the face, ears, hands and feet")
     args = ap.parse_args()
     t0 = time.time()
-    weeks = {8: Week8, 9: Week9, 10: Week10}
+    weeks = {8: Week8, 9: Week9, 10: Week10, 11: Week11}
     if args.week not in weeks:
         raise SystemExit(f"weeks so far: {sorted(weeks)}")
     emb = weeks[args.week]().build()

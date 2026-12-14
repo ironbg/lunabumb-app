@@ -11,7 +11,7 @@ from build_fetus import sculpt_grid, GlbWriter, eval_sdf
 from skimage import measure
 week, out = int(sys.argv[1]), sys.argv[2]
 h = float(sys.argv[3]) if len(sys.argv) > 3 else 0.004
-emb = {8: be.Week8, 9: be.Week9, 10: be.Week10}[week]().build()
+emb = getattr(be, f"Week{week}")().build()
 if os.environ.get('PARTS'):
     keep = os.environ['PARTS'].split(',')
     junc = emb.ops.junctions

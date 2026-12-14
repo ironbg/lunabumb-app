@@ -2043,7 +2043,7 @@ async function fetchModel(base = 'models/fetus.glb') {
    the eyes are shut and the lids are part of the skin, so there are none). COLOR_0 holds
    soft occlusion (rgb) and thickness (a); _DETAIL holds how much the organs inside (heart, liver,
    spine, ribs) block the light through the skin, and where the fine vessels of the head run. */
-const EMBRYO_WEEKS = [8, 9, 10];
+const EMBRYO_WEEKS = [8, 9, 10, 11];
 // the embryo's skin is a light peach, paler than the fetus' (the reference clips): lit, it is
 // almost cream; only where the light comes through it does it go red. The light from all round is
 // stronger than at first, so the side away from the key is not dark either
@@ -2061,7 +2061,7 @@ let embryoActive = false;
 // While the new models are being tested they only show with ?embryo=1 (the app's Test tab);
 // everywhere else the earlier fetus model stays
 const embryoEnabled = new URLSearchParams(location.search).get('embryo') === '1';
-const embryoWeekAt = (ga) => (!embryoEnabled || ga >= 11 ? 0 : ga < 9 ? 8 : ga < 10 ? 9 : 10);
+const embryoWeekAt = (ga) => (!embryoEnabled || ga >= 12 ? 0 : ga < 9 ? 8 : ga < 10 ? 9 : ga < 11 ? 10 : 11);
 
 // where the head's vessels fan out from, and the middle of the skull (from the model's rig)
 const embryoUniforms = { uVesselC: { value: new THREE.Vector3(0.2, 0.3, -0.1) }, uSkullC: { value: new THREE.Vector3(0, 0.27, 0) } };
@@ -4571,6 +4571,8 @@ function placeLights(m) {
       keyLight.position.copy(t).addScaledVector(lightDir.copy(EMBRYO_KEY).setX(-EMBRYO_KEY.x).applyQuaternion(embryoQuat), 6);
       backLight.position.copy(t).addScaledVector(lightDir.copy(EMBRYO_RIM).setX(-EMBRYO_RIM.x).applyQuaternion(embryoQuat), 6);
     }
+    // (or its own direction for the key light, in the embryo's frame: look.keyDir, from week 11)
+    if (look?.keyDir) keyLight.position.copy(t).addScaledVector(lightDir.fromArray(look.keyDir).normalize().applyQuaternion(embryoQuat), 6);
     keyLight.intensity = lights.key * 1.2 * (look?.key ?? 1);
     backLight.intensity = lights.back * 0.08 * (look?.rim ?? 1);
     headLight.intensity = lights.head * 0.15;

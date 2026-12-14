@@ -9,7 +9,7 @@
 //   node shots.mjs smoke [days,days,...]
 //       steps the page through the weeks and reports errors and warnings
 // Environment: W, H (picture size), MODE (realistic or dreamy), EMB=0 (the fetus model in the early
-// weeks), NOWOMB, NOCORD, NODOF, MODELDIR (models from another folder), LOOK (JSON over rig.look),
+// weeks), NOWOMB, NOCORD, NODOF, BG (a flat background colour, with NOWOMB: for masks), MODELDIR (models from another folder), LOOK (JSON over rig.look),
 // MOVE=part:angle (a touched part held at that angle), WAIT (frames before each picture).
 // Needs Playwright with Chromium; three.js from node_modules here if it is installed (npm i three),
 // otherwise from the CDN the page itself uses.
@@ -94,6 +94,7 @@ try {
         window.__frames += 1;
         if (opt.nowomb) for (const o of [L.wombWall, L.wombShell, L.placentaGroup, L.particles, L.stars, L.sparks]) o.visible = false;
         if (opt.nocord) { L.cord.visible = false; }
+        if (opt.bg) L.scene.background.set(opt.bg);
         const sp = window.__spec;
         if (opt.move && L.embryoActive) {
           // a touched part held at the furthest point of its swing
@@ -121,7 +122,7 @@ try {
         L.camera.lookAt(tgt); L.camera.updateMatrixWorld();
         if (opt.nodof && L.scenePass.dof) L.scenePass.material.uniforms.uMaxBlur.value = 0;
       };
-    }, { days, opt: { nowomb: !!process.env.NOWOMB, nocord: !!process.env.NOCORD, nodof: !!process.env.NODOF, move: process.env.MOVE || '', W, H } });
+    }, { days, opt: { nowomb: !!process.env.NOWOMB, nocord: !!process.env.NOCORD, nodof: !!process.env.NODOF, move: process.env.MOVE || '', bg: process.env.BG || '', W, H } });
     const wantEmb = process.env.EMB !== '0' && days < 77;
     await page.waitForFunction((w) => (w ? window.__lv.embryoActive : window.__lv.gltfBaby.ready), wantEmb, { timeout: 180000 });
     if (process.env.LOOK) await page.evaluate((look) => {
@@ -158,10 +159,10 @@ try {
     await page.goto(`http://127.0.0.1:${port}/index.html?embryo=1&app=1&view=full&lang=bg&mode=realistic&days=57`);
     await page.waitForFunction('window.__lv && window.__lunaReady', null, { timeout: 180000 });
     await page.evaluate(() => { window.__frames = 0; window.__pre = () => { window.__frames += 1; }; });
-    for (const days of (a1 || '57,65,73,76,77,84,73,65,57').split(',').map(Number)) {
+    for (const days of (a1 || '57,65,73,76,77,83,84,80,73,65,57').split(',').map(Number)) {
       await page.evaluate((d) => { window.__lv.setDays(d); window.__frames = 0; }, days);
-      const emb = days < 77;
-      await page.waitForFunction((w) => (w ? window.__lv.embryoActive && window.__lv.embryo.week === w : !window.__lv.embryoActive && window.__lv.gltfBaby.ready), emb ? (days < 63 ? 8 : days < 70 ? 9 : 10) : 0, { timeout: 180000 });
+      const emb = days < 84;
+      await page.waitForFunction((w) => (w ? window.__lv.embryoActive && window.__lv.embryo.week === w : !window.__lv.embryoActive && window.__lv.gltfBaby.ready), emb ? (days < 63 ? 8 : days < 70 ? 9 : days < 77 ? 10 : 11) : 0, { timeout: 180000 });
       await page.waitForFunction((n) => window.__frames >= n, 5, { timeout: 180000 });
       const st = await page.evaluate(() => ({ week: window.__lv.embryo.week, active: window.__lv.embryoActive, look: window.__lv.embryo.rig?.look || null, meshes: window.__lv.embryoActive ? window.__lv.embryo.models[window.__lv.embryo.week].meshes.length : 0 }));
       console.log(`days ${days}: embryo week ${st.week}, meshes ${st.meshes}, look ${st.look ? 'own' : 'page'}`);

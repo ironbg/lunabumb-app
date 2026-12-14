@@ -1,12 +1,12 @@
 """Where the limbs run into the body or each other: for the middle line of every limb shape, how
 far the other parts' surface is from it, against its own radius there (depth > 0: it sinks in).
-  python contacts.py [share of the radius to report from, default 0.3]"""
+  python contacts.py [share of the radius to report from, default 0.3] [week, default 10]"""
 import os, sys
 import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'model'))
 import build_embryo as be
 from build_fetus import eval_group, Sculpt
-emb = be.Week10().build()
+emb = getattr(be, f"Week{sys.argv[2] if len(sys.argv) > 2 else 10}")().build()
 ops = emb.ops
 groups = {g: [o for o in ops if o.group == g] for g in Sculpt.GROUPS}
 def pts_of(shape):
